@@ -5,7 +5,7 @@ Engineered for minimal browser CPU & memory usage inside GitHub README <img>:
 - Zero SVG <filter> / Gaussian blur (no per-frame CPU blur repaints)
 - Zero will-change GPU layer bloat
 - Zero 60fps continuous animations; all Matrix rain columns share one
-  quantized 4-FPS stepped clock (steps(24, end) over 6s = 4 repaints/sec)
+  quantized 8-FPS stepped clock (steps(24, end) over 3s = 8 repaints/sec)
 - Only non-zero contribution cells are emitted as <rect> elements
 - Each Matrix rain stream is a single <rect> using a shared stepped gradient
 - Entire 26x14 1px architectural grid mesh is a single <path> element
@@ -131,8 +131,10 @@ def build_svg(calendar: dict, username: str) -> str:
     view_h = win_h + 16
 
     # Emit ONLY non-zero contribution cells (empty cells use the single #15181D grid backdrop)
+    # Plus lightweight static inner-box paths (1 <path> per level) so contributed days stand out cleanly
     col_activity = [0] * cols
     active_rects: list[str] = []
+    inner_paths: dict[int, list[str]] = {1: [], 2: [], 3: [], 4: []}
     month_markers: list[tuple[int, str]] = []
     seen_months: set[tuple[int, int]] = set()
 
@@ -146,6 +148,8 @@ def build_svg(calendar: dict, username: str) -> str:
             x = grid_x0 + c * cell
             y = grid_y0 + r * cell
             active_rects.append(f'<rect x="{x}" y="{y}" width="30" height="30" class="l{lvl}"/>')
+            # Lightweight 10x10 centered inner square (drawn via 1 combined <path> per level)
+            inner_paths[lvl].append(f"M{x + 10} {y + 10}h10v10h-10z")
 
         if r == 0 and day["date"]:
             dt = datetime.strptime(day["date"], "%Y-%m-%d")
@@ -155,20 +159,24 @@ def build_svg(calendar: dict, username: str) -> str:
                 if not month_markers or (c - month_markers[-1][0]) >= 2:
                     month_markers.append((c, MONTH_NAMES[dt.month - 1]))
 
-    # Synchronized 4-FPS Matrix rain:
+    inner_box_els = "".join(
+        f'<path d="{"".join(cmds)}" class="i{lvl}"/>'
+        for lvl, cmds in inner_paths.items()
+        if cmds
+    )
+
+    # Synchronized 8-FPS Matrix rain:
     # - 6-cell (180px) stepped gradient strip per column
-    # - Travels 24 steps (720px) in 6.0s -> exact 0.25s (4 FPS) tick across ALL columns
-    # - Quantized negative delays (multiples of 0.25s) stagger columns organically while
-    #   ensuring every column ticks on the exact same 4-FPS clock (minimal CPU!)
+    # - Travels 24 steps (720px) in 3.0s -> snappy 0.125s (8 FPS) tick across ALL columns
+    # - Quantized negative delays (multiples of 0.125s) keep every column locked to one clock
     rain_steps = 24
-    tick_s = 0.25
-    dur_s = rain_steps * tick_s  # 6.0s
+    tick_s = 0.125
+    dur_s = rain_steps * tick_s  # 3.0s
     travel_px = rain_steps * cell  # 720px
     trail_h = 6 * cell  # 180px
 
     rain_rects: list[str] = []
     for c in range(cols):
-        # Skip ~20% of inactive columns at random for clean Matrix breathing room
         if col_activity[c] == 0 and det_int(f"{username}-skip-{c}", 5) == 0:
             continue
         x = grid_x0 + c * cell
@@ -177,7 +185,7 @@ def build_svg(calendar: dict, username: str) -> str:
         grad_id = "rain-hi" if col_activity[c] > 0 else "rain-lo"
         rain_rects.append(
             f'<rect x="{x}" y="{grid_y0 - trail_h}" width="30" height="{trail_h}" '
-            f'fill="url(#{grad_id})" class="drop" style="animation-delay:{delay_s:.2f}s"/>'
+            f'fill="url(#{grad_id})" class="drop" style="animation-delay:{delay_s:.3f}s"/>'
         )
 
     # Single combined <path> for the entire crisp 1px grid mesh (1 DOM node instead of 42)
@@ -249,6 +257,7 @@ def build_svg(calendar: dict, username: str) -> str:
       .num{{fill:#E8E4DA;font-weight:700}}
       .meta{{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace;font-size:11px;fill:#6E7785;letter-spacing:.6px}}
       .l1{{fill:#122B49}}.l2{{fill:#245080}}.l3{{fill:#4A7FB5}}.l4{{fill:#7AB8F5}}
+      .i1{{fill:#254F80}}.i2{{fill:#457DB5}}.i3{{fill:#8EC2F0}}.i4{{fill:#E8E4DA}}
       @keyframes fall{{0%{{transform:translateY(0)}}100%{{transform:translateY({travel_px}px)}}}}
       .drop{{animation:fall {dur_s:.2f}s steps({rain_steps},end) infinite}}
     </style>
@@ -269,8 +278,11 @@ def build_svg(calendar: dict, username: str) -> str:
     <rect x="{grid_x0}" y="{grid_y0}" width="{grid_w}" height="{grid_h}" fill="#15181D"/>
     <g>{"".join(active_rects)}</g>
 
-    <!-- Ultra-light synchronized 4-FPS Matrix rain (flat cells, no inner boxes) -->
+    <!-- Ultra-light synchronized 8-FPS Matrix rain (flat cells, no inner boxes) -->
     <g clip-path="url(#grid-clip)">{"".join(rain_rects)}</g>
+
+    <!-- Lightweight static inner boxes on contributed cells (1 path per level) -->
+    <g>{inner_box_els}</g>
 
     <!-- Single-path crisp 1px architectural grid outline -->
     <path d="{mesh_d}" fill="none" stroke="#242A33" stroke-width="1" shape-rendering="crispEdges"/>
