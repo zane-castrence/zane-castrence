@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./assets/terminal-card.svg" width="860" alt="Zane Castrence terminal card" />
+<img src="./assets/terminal-card.png" width="860" alt="Zane Castrence terminal card" />
 
 <br />
 
