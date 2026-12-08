@@ -4,6 +4,6 @@
 
 <br />
 
-<img src="./assets/contribution-matrix.svg" width="860" alt="Zane Castrence contribution matrix" />
+<img src="https://raw.githubusercontent.com/zane-castrence/zane-castrence/output/contribution-matrix.svg" width="860" alt="Zane Castrence contribution matrix" />
 
 </div>

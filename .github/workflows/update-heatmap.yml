@@ -25,16 +25,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
           GITHUB_USERNAME: ${{ github.repository_owner }}
-        run: python3 scripts/generate_matrix_heatmap.py
+        run: python3 scripts/generate_matrix_heatmap.py --output /tmp/output/contribution-matrix.svg
 
-      - name: Commit and push updated heatmap
+      - name: Push SVG to orphan output branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          cd /tmp/output
+          git init -b output
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/contribution-matrix.svg
-          if git diff --cached --quiet; then
-            echo "No changes to contribution matrix."
-          else
-            git commit -m "chore: update contribution matrix [skip ci]"
-            git push
-          fi
+          git add contribution-matrix.svg
+          git commit -m "chore: update contribution matrix"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin output
