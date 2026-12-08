@@ -151,12 +151,18 @@ def build_svg(calendar: dict, username: str) -> str:
             # Lightweight 10x10 centered inner square (drawn via 1 combined <path> per level)
             inner_paths[lvl].append(f"M{x + 10} {y + 10}h10v10h-10z")
 
-        if r == 0 and day["date"]:
+        if day["date"]:
             dt = datetime.strptime(day["date"], "%Y-%m-%d")
             key = (dt.year, dt.month)
-            if key not in seen_months:
+            # Label column 0 with its starting month, and every subsequent month on the
+            # column containing the 1st of that month (matches GitHub's own graph).
+            if (idx == 0 or dt.day == 1) and key not in seen_months:
                 seen_months.add(key)
-                if not month_markers or (c - month_markers[-1][0]) >= 2:
+                if month_markers and (c - month_markers[-1][0]) < 2:
+                    # Keep the newer month label if col 0 only had a sliver of the prior year's month
+                    if month_markers[-1][0] == 0:
+                        month_markers[-1] = (c, MONTH_NAMES[dt.month - 1])
+                else:
                     month_markers.append((c, MONTH_NAMES[dt.month - 1]))
 
     inner_box_els = "".join(
