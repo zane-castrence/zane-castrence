@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Generate an ultra-lightweight animated Matrix GitHub contribution heatmap SVG.
+"""Generate a low-CPU Matrix GitHub contribution heatmap SVG.
 
-Engineered for minimal browser CPU & memory usage inside GitHub README <img>:
-- Zero SVG <filter> / Gaussian blur (no per-frame CPU blur repaints)
-- Zero will-change GPU layer bloat
-- Zero 60fps continuous animations; all Matrix rain columns share one
-  quantized 8-FPS stepped clock (steps(24, end) over 3s = 8 repaints/sec)
-- Only non-zero contribution cells are emitted as <rect> elements
-- Each Matrix rain stream is a single <rect> using a shared stepped gradient
-- Entire 26x14 1px architectural grid mesh is a single <path> element
+Engineered for fast loading and zero idle CPU/battery use inside GitHub README <img>:
+- Zero SVG <filter> / Gaussian blur and zero full-card rounded clip mask
+- All active contribution cells combined into at most 4 <path> elements (1 per level)
+- All contributed inner highlights combined into at most 4 <path> elements (1 per level)
+- Entire 26x14 1px architectural grid mesh emitted as a single <path>
+- Single finite quantized Matrix arrival sweep (18 grid-aligned 30px steps over 3.6s)
+  that settles at each column's deterministic resting position, dropping idle repaints
+  and CPU/GPU work to zero
+- Respects prefers-reduced-motion: reduce (disables animation immediately)
 """
 
 from __future__ import annotations
@@ -110,13 +111,12 @@ def build_svg(calendar: dict, username: str) -> str:
     cols = 26
     rows = 14
 
-    # Tight outer frame (no heavy drop-shadow filter padding needed)
     win_x, win_y = 30, 8
     win_w = 860
     header_h = 46
     radius = 14
 
-    # Sharp flush grid: 30x30px cells, 0px gap, 0px corner radius, 1px hairline mesh
+    # Sharp flush grid: 30x30px cells, 0px gap, 1px hairline mesh
     cell = 30
     grid_w = cols * cell  # 780px
     grid_h = rows * cell  # 420px
@@ -130,10 +130,9 @@ def build_svg(calendar: dict, username: str) -> str:
     view_w = 920
     view_h = win_h + 16
 
-    # Emit ONLY non-zero contribution cells (empty cells use the single #15181D grid backdrop)
-    # Plus lightweight static inner-box paths (1 <path> per level) so contributed days stand out cleanly
+    # Combine active contribution tiles & inner highlights into 1 <path> per level (<= 8 nodes total)
     col_activity = [0] * cols
-    active_rects: list[str] = []
+    cell_paths: dict[int, list[str]] = {1: [], 2: [], 3: [], 4: []}
     inner_paths: dict[int, list[str]] = {1: [], 2: [], 3: [], 4: []}
     month_markers: list[tuple[int, str]] = []
     seen_months: set[tuple[int, int]] = set()
@@ -147,54 +146,59 @@ def build_svg(calendar: dict, username: str) -> str:
         if lvl > 0:
             x = grid_x0 + c * cell
             y = grid_y0 + r * cell
-            active_rects.append(f'<rect x="{x}" y="{y}" width="30" height="30" class="l{lvl}"/>')
-            # Lightweight 10x10 centered inner square (drawn via 1 combined <path> per level)
+            cell_paths[lvl].append(f"M{x} {y}h{cell}v{cell}h-{cell}z")
             inner_paths[lvl].append(f"M{x + 10} {y + 10}h10v10h-10z")
 
         if day["date"]:
             dt = datetime.strptime(day["date"], "%Y-%m-%d")
             key = (dt.year, dt.month)
-            # Label column 0 with its starting month, and every subsequent month on the
-            # column containing the 1st of that month (matches GitHub's own graph).
             if (idx == 0 or dt.day == 1) and key not in seen_months:
                 seen_months.add(key)
                 if month_markers and (c - month_markers[-1][0]) < 2:
-                    # Keep the newer month label if col 0 only had a sliver of the prior year's month
                     if month_markers[-1][0] == 0:
                         month_markers[-1] = (c, MONTH_NAMES[dt.month - 1])
                 else:
                     month_markers.append((c, MONTH_NAMES[dt.month - 1]))
 
+    active_tile_els = "".join(
+        f'<path d="{"".join(cmds)}" class="l{lvl}"/>'
+        for lvl, cmds in cell_paths.items()
+        if cmds
+    )
     inner_box_els = "".join(
         f'<path d="{"".join(cmds)}" class="i{lvl}"/>'
         for lvl, cmds in inner_paths.items()
         if cmds
     )
 
-    # Synchronized 8-FPS Matrix rain:
-    # - 6-cell (180px) stepped gradient strip per column
-    # - Travels 24 steps (720px) in 3.0s -> snappy 0.125s (8 FPS) tick across ALL columns
-    # - Quantized negative delays (multiples of 0.125s) keep every column locked to one clock
-    rain_steps = 24
-    tick_s = 0.125
-    dur_s = rain_steps * tick_s  # 3.0s
-    travel_px = rain_steps * cell  # 720px
+    # Finite quantized Matrix rain arrival sweep:
+    # - 6-cell (180px) stepped gradient strip per visible column
+    # - Placed directly at its deterministic resting y inside the grid so the settled
+    #   frame (and prefers-reduced-motion / static viewers) keeps the Matrix composition
+    # - Sweeps 18 grid-aligned 30px steps (540px) over 3.6s (5 FPS), then stops cleanly
+    #   so steady-state idle CPU, repaints, and raster tasks drop to zero
+    rain_phases = 24
+    sweep_steps = 18
+    sweep_px = sweep_steps * cell  # 540px
+    sweep_dur_s = 3.6
     trail_h = 6 * cell  # 180px
 
     rain_rects: list[str] = []
     for c in range(cols):
         if col_activity[c] == 0 and det_int(f"{username}-skip-{c}", 5) == 0:
             continue
+        step_offset = det_int(f"{username}-phase-{c}", rain_phases)
+        rest_y = (grid_y0 - trail_h) + step_offset * cell
+        # Skip columns whose resting trail lies completely outside the visible grid
+        if rest_y + trail_h <= grid_y0 or rest_y >= grid_y0 + grid_h:
+            continue
         x = grid_x0 + c * cell
-        step_offset = det_int(f"{username}-phase-{c}", rain_steps)
-        delay_s = -(step_offset * tick_s)
-        grad_id = "rain-hi" if col_activity[c] > 0 else "rain-lo"
+        grad_id = "rh" if col_activity[c] > 0 else "rl"
         rain_rects.append(
-            f'<rect x="{x}" y="{grid_y0 - trail_h}" width="30" height="{trail_h}" '
-            f'fill="url(#{grad_id})" class="drop" style="animation-delay:{delay_s:.3f}s"/>'
+            f'<rect x="{x}" y="{rest_y}" width="{cell}" height="{trail_h}" fill="url(#{grad_id})" class="d"/>'
         )
 
-    # Single combined <path> for the entire crisp 1px grid mesh (1 DOM node instead of 42)
+    # Single combined <path> for the crisp 1px architectural grid mesh
     path_cmds: list[str] = []
     for c in range(cols + 1):
         gx = grid_x0 + c * cell
@@ -205,103 +209,82 @@ def build_svg(calendar: dict, username: str) -> str:
     mesh_d = "".join(path_cmds)
 
     month_texts = "".join(
-        f'<text x="{grid_x0 + c * cell}" y="{month_y}" class="meta">{label}</text>'
+        f'<text x="{grid_x0 + c * cell}" y="{month_y}" class="m">{label}</text>'
         for c, label in month_markers
     )
 
     legend_x = grid_x0 + grid_w - 138
     legend_sq_y = footer_y - 10
+    legend_classes = ("l0 sw", "l1 sw", "l2 sw", "l3 sw", "l4 sw")
     legend_swatches = "".join(
-        f'<rect x="{legend_x + 38 + i * 12}" y="{legend_sq_y}" width="12" height="12" '
-        f'fill="{LEVEL_COLORS[i]}" stroke="#2A313C" stroke-width="1" shape-rendering="crispEdges"/>'
+        f'<rect x="{legend_x + 38 + i * 12}" y="{legend_sq_y}" width="12" height="12" class="{legend_classes[i]}"/>'
         for i in range(5)
     )
 
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {view_w} {view_h}" width="{view_w}" height="{view_h}" role="img" aria-label="{username} GitHub contribution matrix">
-  <defs>
-    <clipPath id="card-clip">
-      <rect x="{win_x}" y="{win_y}" width="{win_w}" height="{win_h}" rx="{radius}"/>
-    </clipPath>
-    <clipPath id="grid-clip">
-      <rect x="{grid_x0}" y="{grid_y0}" width="{grid_w}" height="{grid_h}"/>
-    </clipPath>
-    <linearGradient id="hdr-grad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#2D3034"/>
-      <stop offset="100%" stop-color="#25272A"/>
-    </linearGradient>
-    <linearGradient id="rain-hi" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0B1D3A" stop-opacity="0.14"/>
-      <stop offset="16.6%" stop-color="#0B1D3A" stop-opacity="0.14"/>
-      <stop offset="16.7%" stop-color="#163661" stop-opacity="0.28"/>
-      <stop offset="33.3%" stop-color="#163661" stop-opacity="0.28"/>
-      <stop offset="33.4%" stop-color="#28548A" stop-opacity="0.46"/>
-      <stop offset="50%" stop-color="#28548A" stop-opacity="0.46"/>
-      <stop offset="50.1%" stop-color="#4A7FB5" stop-opacity="0.64"/>
-      <stop offset="66.6%" stop-color="#4A7FB5" stop-opacity="0.64"/>
-      <stop offset="66.7%" stop-color="#6CA8E3" stop-opacity="0.80"/>
-      <stop offset="83.3%" stop-color="#6CA8E3" stop-opacity="0.80"/>
-      <stop offset="83.4%" stop-color="#B8DCFF" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="#B8DCFF" stop-opacity="0.92"/>
-    </linearGradient>
-    <linearGradient id="rain-lo" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0B1D3A" stop-opacity="0.10"/>
-      <stop offset="16.6%" stop-color="#0B1D3A" stop-opacity="0.10"/>
-      <stop offset="16.7%" stop-color="#163661" stop-opacity="0.20"/>
-      <stop offset="33.3%" stop-color="#163661" stop-opacity="0.20"/>
-      <stop offset="33.4%" stop-color="#28548A" stop-opacity="0.34"/>
-      <stop offset="50%" stop-color="#28548A" stop-opacity="0.34"/>
-      <stop offset="50.1%" stop-color="#4A7FB5" stop-opacity="0.50"/>
-      <stop offset="66.6%" stop-color="#4A7FB5" stop-opacity="0.50"/>
-      <stop offset="66.7%" stop-color="#6CA8E3" stop-opacity="0.64"/>
-      <stop offset="83.3%" stop-color="#6CA8E3" stop-opacity="0.64"/>
-      <stop offset="83.4%" stop-color="#A8D2FA" stop-opacity="0.78"/>
-      <stop offset="100%" stop-color="#A8D2FA" stop-opacity="0.78"/>
-    </linearGradient>
-    <style>
-      .title{{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace;font-size:13px;font-weight:600;fill:#C9CDD2;letter-spacing:.4px}}
-      .stat{{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;fill:#8B939E}}
-      .num{{fill:#E8E4DA;font-weight:700}}
-      .meta{{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace;font-size:11px;fill:#6E7785;letter-spacing:.6px}}
-      .l1{{fill:#122B49}}.l2{{fill:#245080}}.l3{{fill:#4A7FB5}}.l4{{fill:#7AB8F5}}
-      .i1{{fill:#254F80}}.i2{{fill:#457DB5}}.i3{{fill:#8EC2F0}}.i4{{fill:#E8E4DA}}
-      @keyframes fall{{0%{{transform:translateY(0)}}100%{{transform:translateY({travel_px}px)}}}}
-      .drop{{animation:fall {dur_s:.2f}s steps({rain_steps},end) infinite}}
-    </style>
-  </defs>
+    # Top-rounded header path avoids wrapping the entire card in a rounded clipPath mask
+    hdr_path = (
+        f"M{win_x + radius} {win_y}h{win_w - 2 * radius}"
+        f"a{radius} {radius} 0 0 1 {radius} {radius}"
+        f"v{header_h - radius}H{win_x}V{win_y + radius}"
+        f"A{radius} {radius} 0 0 1 {win_x + radius} {win_y}Z"
+    )
 
-  <g clip-path="url(#card-clip)">
-    <rect x="{win_x}" y="{win_y}" width="{win_w}" height="{win_h}" fill="#1A1B1E"/>
-    <rect x="{win_x}" y="{win_y}" width="{win_w}" height="{header_h}" fill="url(#hdr-grad)"/>
-    <line x1="{win_x}" y1="{win_y + header_h}" x2="{win_x + win_w}" y2="{win_y + header_h}" stroke="#121315" stroke-width="1"/>
-
-    <circle cx="{grid_x0 + 6}" cy="{win_y + header_h // 2}" r="4.5" fill="#4A7FB5"/>
-    <text x="{grid_x0 + 20}" y="{win_y + header_h // 2 + 4.5}" class="title">CONTRIBUTION MATRIX</text>
-    <text x="{grid_x0 + grid_w}" y="{win_y + header_h // 2 + 4.5}" text-anchor="end" class="stat"><tspan class="num">{total_contribs}</tspan> contributions · <tspan class="num">{active_days}</tspan> active days · past 364d</text>
-
-    {month_texts}
-
-    <!-- Single empty-grid backdrop + only active contribution tiles -->
-    <rect x="{grid_x0}" y="{grid_y0}" width="{grid_w}" height="{grid_h}" fill="#15181D"/>
-    <g>{"".join(active_rects)}</g>
-
-    <!-- Ultra-light synchronized 8-FPS Matrix rain (flat cells, no inner boxes) -->
-    <g clip-path="url(#grid-clip)">{"".join(rain_rects)}</g>
-
-    <!-- Lightweight static inner boxes on contributed cells (1 path per level) -->
-    <g>{inner_box_els}</g>
-
-    <!-- Single-path crisp 1px architectural grid outline -->
-    <path d="{mesh_d}" fill="none" stroke="#242A33" stroke-width="1" shape-rendering="crispEdges"/>
-
-    <text x="{grid_x0}" y="{footer_y}" class="meta">26 × 14 GRID · 1 CELL = 1 DAY · UPDATED DAILY</text>
-    <text x="{legend_x}" y="{footer_y}" class="meta">Less</text>
-    {legend_swatches}
-    <text x="{legend_x + 108}" y="{footer_y}" class="meta">More</text>
-  </g>
-
-  <rect x="{win_x + 0.5}" y="{win_y + 0.5}" width="{win_w - 1}" height="{win_h - 1}" rx="{radius}" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
-</svg>
-'''
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {view_w} {view_h}" '
+        f'width="{view_w}" height="{view_h}" role="img" aria-label="{username} GitHub contribution matrix">'
+        '<defs>'
+        f'<clipPath id="gc"><rect x="{grid_x0}" y="{grid_y0}" width="{grid_w}" height="{grid_h}"/></clipPath>'
+        '<linearGradient id="hg" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#2D3034"/><stop offset="100%" stop-color="#25272A"/>'
+        '</linearGradient>'
+        '<linearGradient id="rh" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#0B1D3A" stop-opacity=".14"/><stop offset="16.6%" stop-color="#0B1D3A" stop-opacity=".14"/>'
+        '<stop offset="16.7%" stop-color="#163661" stop-opacity=".28"/><stop offset="33.3%" stop-color="#163661" stop-opacity=".28"/>'
+        '<stop offset="33.4%" stop-color="#28548A" stop-opacity=".46"/><stop offset="50%" stop-color="#28548A" stop-opacity=".46"/>'
+        '<stop offset="50.1%" stop-color="#4A7FB5" stop-opacity=".64"/><stop offset="66.6%" stop-color="#4A7FB5" stop-opacity=".64"/>'
+        '<stop offset="66.7%" stop-color="#6CA8E3" stop-opacity=".8"/><stop offset="83.3%" stop-color="#6CA8E3" stop-opacity=".8"/>'
+        '<stop offset="83.4%" stop-color="#B8DCFF" stop-opacity=".92"/><stop offset="100%" stop-color="#B8DCFF" stop-opacity=".92"/>'
+        '</linearGradient>'
+        '<linearGradient id="rl" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#0B1D3A" stop-opacity=".1"/><stop offset="16.6%" stop-color="#0B1D3A" stop-opacity=".1"/>'
+        '<stop offset="16.7%" stop-color="#163661" stop-opacity=".2"/><stop offset="33.3%" stop-color="#163661" stop-opacity=".2"/>'
+        '<stop offset="33.4%" stop-color="#28548A" stop-opacity=".34"/><stop offset="50%" stop-color="#28548A" stop-opacity=".34"/>'
+        '<stop offset="50.1%" stop-color="#4A7FB5" stop-opacity=".5"/><stop offset="66.6%" stop-color="#4A7FB5" stop-opacity=".5"/>'
+        '<stop offset="66.7%" stop-color="#6CA8E3" stop-opacity=".64"/><stop offset="83.3%" stop-color="#6CA8E3" stop-opacity=".64"/>'
+        '<stop offset="83.4%" stop-color="#A8D2FA" stop-opacity=".78"/><stop offset="100%" stop-color="#A8D2FA" stop-opacity=".78"/>'
+        '</linearGradient>'
+        '<style>'
+        '.t,.s,.m{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace}'
+        '.t{font-size:13px;font-weight:600;fill:#C9CDD2;letter-spacing:.4px}'
+        '.s{font-size:12.5px;fill:#8B939E}.n{fill:#E8E4DA;font-weight:700}'
+        '.m{font-size:11px;fill:#6E7785;letter-spacing:.6px}'
+        f'.l0{{fill:{LEVEL_COLORS[0]}}}.l1{{fill:{LEVEL_COLORS[1]}}}.l2{{fill:{LEVEL_COLORS[2]}}}.l3{{fill:{LEVEL_COLORS[3]}}}.l4{{fill:{LEVEL_COLORS[4]}}}'
+        '.i1{fill:#254F80}.i2{fill:#457DB5}.i3{fill:#8EC2F0}.i4{fill:#E8E4DA}'
+        '.sw{stroke:#2A313C;stroke-width:1;shape-rendering:crispEdges}'
+        f'@keyframes f{{0%{{transform:translateY(-{sweep_px}px)}}100%{{transform:translateY(0)}}}}'
+        f'.d{{animation:f {sweep_dur_s:.1f}s steps({sweep_steps},end) 1}}'
+        '@media (prefers-reduced-motion:reduce){.d{animation:none}}'
+        '</style></defs>'
+        f'<rect x="{win_x}" y="{win_y}" width="{win_w}" height="{win_h}" rx="{radius}" fill="#1A1B1E"/>'
+        f'<path d="{hdr_path}" fill="url(#hg)"/>'
+        f'<path d="M{win_x} {win_y + header_h}h{win_w}" stroke="#121315" stroke-width="1"/>'
+        f'<circle cx="{grid_x0 + 6}" cy="{win_y + header_h // 2}" r="4.5" fill="#4A7FB5"/>'
+        f'<text x="{grid_x0 + 20}" y="{win_y + header_h // 2 + 4.5}" class="t">CONTRIBUTION MATRIX</text>'
+        f'<text x="{grid_x0 + grid_w}" y="{win_y + header_h // 2 + 4.5}" text-anchor="end" class="s">'
+        f'<tspan class="n">{total_contribs}</tspan> contributions · <tspan class="n">{active_days}</tspan> active days · past 364d</text>'
+        f'{month_texts}'
+        f'<rect x="{grid_x0}" y="{grid_y0}" width="{grid_w}" height="{grid_h}" class="l0"/>'
+        f'{active_tile_els}'
+        f'<g clip-path="url(#gc)">{"".join(rain_rects)}</g>'
+        f'{inner_box_els}'
+        f'<path d="{mesh_d}" fill="none" stroke="#242A33" stroke-width="1" shape-rendering="crispEdges"/>'
+        f'<text x="{grid_x0}" y="{footer_y}" class="m">26 × 14 GRID · 1 CELL = 1 DAY · UPDATED DAILY</text>'
+        f'<text x="{legend_x}" y="{footer_y}" class="m">Less</text>'
+        f'{legend_swatches}'
+        f'<text x="{legend_x + 108}" y="{footer_y}" class="m">More</text>'
+        f'<rect x="{win_x + 0.5}" y="{win_y + 0.5}" width="{win_w - 1}" height="{win_h - 1}" rx="{radius}" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>'
+        '</svg>\n'
+    )
 
 
 def main() -> None:

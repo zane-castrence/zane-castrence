@@ -9,17 +9,17 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: update-contribution-matrix
+  cancel-in-progress: true
+
 jobs:
   update-matrix:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
 
       - name: Generate Matrix contribution heatmap SVG
         env:
@@ -27,15 +27,25 @@ jobs:
           GITHUB_USERNAME: ${{ github.repository_owner }}
         run: python3 scripts/generate_matrix_heatmap.py --output /tmp/output/contribution-matrix.svg
 
-      - name: Push SVG to orphan output branch
+      - name: Push SVG to orphan output branch if changed
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          REMOTE="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$REMOTE" output >/dev/null 2>&1; then
+            git init -q /tmp/prev
+            git -C /tmp/prev fetch -q --depth=1 "$REMOTE" output
+            if git -C /tmp/prev show FETCH_HEAD:contribution-matrix.svg > /tmp/prev/contribution-matrix.svg 2>/dev/null \
+              && cmp -s /tmp/prev/contribution-matrix.svg /tmp/output/contribution-matrix.svg; then
+              echo "contribution-matrix.svg unchanged; skipping force push."
+              exit 0
+            fi
+          fi
           cd /tmp/output
           git init -b output
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add contribution-matrix.svg
           git commit -m "chore: update contribution matrix"
-          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git remote add origin "$REMOTE"
           git push --force origin output
