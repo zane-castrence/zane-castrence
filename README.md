@@ -1,9 +1,12 @@
 <div align="center">
 
-<img src="./assets/terminal-card.png" width="860" alt="Zane Castrence terminal card" />
+  <picture>
+    <source media="(max-width: 540px)" srcset="./assets/z4-mobile.svg" />
+    <img src="./assets/z4.svg" width="860" alt="z4 — Developer &amp; Designer. JavaScript, Python, Java, Swift, HTML, CSS, Shell and PowerShell." />
+  </picture>
 
-<br />
+  <br />
 
-<img src="https://raw.githubusercontent.com/zane-castrence/zane-castrence/output/contribution-matrix.svg" width="860" alt="Zane Castrence contribution matrix" />
+  <img src="https://raw.githubusercontent.com/zane-castrence/zane-castrence/output/contribution-matrix.svg" width="860" alt="GitHub contribution matrix" />
 
 </div>
