@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Generate a low-CPU Matrix GitHub contribution heatmap SVG.
+"""Generate a lightweight animated Matrix GitHub contribution heatmap SVG.
 
-Engineered for fast loading and zero idle CPU/battery use inside GitHub README <img>:
+Engineered for fast loading and low overhead inside GitHub README <img>:
 - Zero SVG <filter> / Gaussian blur and zero full-card rounded clip mask
 - All active contribution cells combined into at most 4 <path> elements (1 per level)
 - All contributed inner highlights combined into at most 4 <path> elements (1 per level)
 - Entire 26x14 1px architectural grid mesh emitted as a single <path>
-- Single finite quantized Matrix arrival sweep (18 grid-aligned 30px steps over 3.6s)
-  that settles at each column's deterministic resting position, dropping idle repaints
-  and CPU/GPU work to zero
-- Respects prefers-reduced-motion: reduce (disables animation immediately)
+- Synchronized 8-FPS stepped Matrix rain (steps(24, end) over 3.0s, continuous)
+- Respects prefers-reduced-motion: reduce
 """
 
 from __future__ import annotations
@@ -171,31 +169,27 @@ def build_svg(calendar: dict, username: str) -> str:
         if cmds
     )
 
-    # Finite quantized Matrix rain arrival sweep:
-    # - 6-cell (180px) stepped gradient strip per visible column
-    # - Placed directly at its deterministic resting y inside the grid so the settled
-    #   frame (and prefers-reduced-motion / static viewers) keeps the Matrix composition
-    # - Sweeps 18 grid-aligned 30px steps (540px) over 3.6s (5 FPS), then stops cleanly
-    #   so steady-state idle CPU, repaints, and raster tasks drop to zero
-    rain_phases = 24
-    sweep_steps = 18
-    sweep_px = sweep_steps * cell  # 540px
-    sweep_dur_s = 3.6
+    # Synchronized 8-FPS continuous Matrix rain:
+    # - 6-cell (180px) stepped gradient strip per column
+    # - Travels 24 steps (720px) in 3.0s -> snappy 0.125s (8 FPS) tick across all columns
+    # - Quantized negative delays (multiples of 0.125s) keep every column locked to one clock
+    rain_steps = 24
+    tick_s = 0.125
+    dur_s = rain_steps * tick_s  # 3.0s
+    travel_px = rain_steps * cell  # 720px
     trail_h = 6 * cell  # 180px
 
     rain_rects: list[str] = []
     for c in range(cols):
         if col_activity[c] == 0 and det_int(f"{username}-skip-{c}", 5) == 0:
             continue
-        step_offset = det_int(f"{username}-phase-{c}", rain_phases)
-        rest_y = (grid_y0 - trail_h) + step_offset * cell
-        # Skip columns whose resting trail lies completely outside the visible grid
-        if rest_y + trail_h <= grid_y0 or rest_y >= grid_y0 + grid_h:
-            continue
         x = grid_x0 + c * cell
+        step_offset = det_int(f"{username}-phase-{c}", rain_steps)
+        delay_s = -(step_offset * tick_s)
         grad_id = "rh" if col_activity[c] > 0 else "rl"
         rain_rects.append(
-            f'<rect x="{x}" y="{rest_y}" width="{cell}" height="{trail_h}" fill="url(#{grad_id})" class="d"/>'
+            f'<rect x="{x}" y="{grid_y0 - trail_h}" width="{cell}" height="{trail_h}" '
+            f'fill="url(#{grad_id})" class="d" style="animation-delay:{delay_s:.3f}s"/>'
         )
 
     # Single combined <path> for the crisp 1px architectural grid mesh
@@ -261,8 +255,8 @@ def build_svg(calendar: dict, username: str) -> str:
         f'.l0{{fill:{LEVEL_COLORS[0]}}}.l1{{fill:{LEVEL_COLORS[1]}}}.l2{{fill:{LEVEL_COLORS[2]}}}.l3{{fill:{LEVEL_COLORS[3]}}}.l4{{fill:{LEVEL_COLORS[4]}}}'
         '.i1{fill:#254F80}.i2{fill:#457DB5}.i3{fill:#8EC2F0}.i4{fill:#E8E4DA}'
         '.sw{stroke:#2A313C;stroke-width:1;shape-rendering:crispEdges}'
-        f'@keyframes f{{0%{{transform:translateY(-{sweep_px}px)}}100%{{transform:translateY(0)}}}}'
-        f'.d{{animation:f {sweep_dur_s:.1f}s steps({sweep_steps},end) 1}}'
+        f'@keyframes f{{0%{{transform:translateY(0)}}100%{{transform:translateY({travel_px}px)}}}}'
+        f'.d{{animation:f {dur_s:.2f}s steps({rain_steps},end) infinite}}'
         '@media (prefers-reduced-motion:reduce){.d{animation:none}}'
         '</style></defs>'
         f'<rect x="{win_x}" y="{win_y}" width="{win_w}" height="{win_h}" rx="{radius}" fill="#1A1B1E"/>'

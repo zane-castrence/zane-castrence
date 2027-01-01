@@ -43,8 +43,8 @@ jobs:
           fi
           cd /tmp/output
           git init -b output
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "Joshua Zane B. Castrence"
+          git config user.email "185402074+zane-castrence@users.noreply.github.com"
           git add contribution-matrix.svg
           git commit -m "chore: update contribution matrix"
           git remote add origin "$REMOTE"
